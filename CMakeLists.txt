@@ -26,6 +26,9 @@ include(pico_sdk_import.cmake)
 project(main C CXX ASM)
 pico_sdk_init()
 
+# LVGL 9.5.0 (Git submodule in lib/lvgl)
+add_subdirectory(lib/lvgl)
+
 add_executable(main
     main.c
 )
@@ -50,6 +53,7 @@ target_include_directories(main PRIVATE
 )
 
 target_link_libraries(main PRIVATE
+    lvgl
     Config
     QSPI_PIO
     AMOLED
