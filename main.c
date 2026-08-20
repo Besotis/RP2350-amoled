@@ -35,16 +35,20 @@ int main(void)
     AMOLED_2IN41_SetBrightness(100);
     AMOLED_2IN41_Clear(BLACK);
 
-    /* Touch controller is initialized.
-     * LVGL input-device wiring will be added next.
-     */
+    /* Capacitive touch */
     FT6336U_Init(FT6336U_Point_Mode);
 
-    /* LVGL */
+    /* LVGL 9.5 */
     lv_init();
-    lvgl_port_init();
 
-    /* SquareLine Studio generated UI */
+    if (lvgl_port_init() == NULL) {
+        printf("LVGL port initialization failed\r\n");
+        while (true) {
+            sleep_ms(1000);
+        }
+    }
+
+    /* SquareLine Studio generated UI - left untouched */
     ui_init();
 
     printf("SquareLine UI initialized\r\n");
@@ -69,7 +73,8 @@ static void core1_entry(void)
                 press_time = 0;
                 DEV_Digital_Write(BAT_Control, 0);
             }
-        } else {
+        }
+        else {
             press_time = 0;
         }
     }
