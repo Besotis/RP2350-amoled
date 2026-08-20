@@ -15,8 +15,6 @@ if(EXISTS ${picoVscode})
 endif()
 # ====================================================================================
 
-# Waveshare RP2350-Touch-AMOLED-2.41 custom board definition.
-# Kept inside this repository so a fresh clone is self-contained.
 set(PICO_BOARD_HEADER_DIRS ${CMAKE_CURRENT_LIST_DIR}/boards)
 set(PICO_BOARD waveshare_rp2350_touch_amoled_2.41)
 
@@ -26,11 +24,16 @@ include(pico_sdk_import.cmake)
 project(main C CXX ASM)
 pico_sdk_init()
 
-# LVGL 9.5.0 (Git submodule in lib/lvgl)
 add_subdirectory(lib/lvgl)
 
 add_executable(main
     main.c
+    lvgl_port.c
+
+    ui/ui.c
+    ui/ui_helpers.c
+    ui/components/ui_comp_hook.c
+    ui/screens/ui_Screen1.c
 )
 
 pico_generate_pio_header(
@@ -39,21 +42,29 @@ pico_generate_pio_header(
     OUTPUT_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/QSPI_PIO
 )
 
-# Minimal Waveshare hardware layer required for the LVGL base.
 add_subdirectory(lib/Config)
 add_subdirectory(lib/QSPI_PIO)
 add_subdirectory(lib/AMOLED)
 add_subdirectory(lib/Touch)
 
 target_include_directories(main PRIVATE
+    # Allows untouched SquareLine generated: #include "lvgl/lvgl.h"
+    ${CMAKE_CURRENT_LIST_DIR}/lib
+
     ${CMAKE_CURRENT_LIST_DIR}/lib/Config
     ${CMAKE_CURRENT_LIST_DIR}/lib/QSPI_PIO
     ${CMAKE_CURRENT_LIST_DIR}/lib/AMOLED
     ${CMAKE_CURRENT_LIST_DIR}/lib/Touch
+
+    ${CMAKE_CURRENT_LIST_DIR}
+    ${CMAKE_CURRENT_LIST_DIR}/ui
+    ${CMAKE_CURRENT_LIST_DIR}/ui/screens
+    ${CMAKE_CURRENT_LIST_DIR}/ui/components
 )
 
 target_link_libraries(main PRIVATE
     lvgl
+
     Config
     QSPI_PIO
     AMOLED
