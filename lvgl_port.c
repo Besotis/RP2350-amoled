@@ -15,40 +15,30 @@
 #include "rp_pico_alloc.h"
 
 /*
- * LVGL 9.5 test:
+ * LVGL 9.5 partial refresh test
  *
- * - original Waveshare QSPI/PIO behavior
- * - PSRAM draw buffer
- * - LVGL PARTIAL rendering
- * - narrow dirty refresh
- * - X dirty region rounded outward to 2-pixel boundaries
- *
- * Example:
- *   x = 237..448  -> rounded to 2px boundaries
- *
- * Y is untouched.
+ * - one full-screen-sized draw buffer in PSRAM
+ * - LV_DISPLAY_RENDER_MODE_PARTIAL
+ * - X dirty area aligned to 2 pixels
+ * - Y dirty area aligned to 2 pixels
+ * - one DMA transfer per dirty region
+ * - original Waveshare qspi_pio.c
  */
 
 #define DRAW_BUF_BYTES \
     ((size_t)AMOLED_2IN41_WIDTH * (size_t)AMOLED_2IN41_HEIGHT * 2u)
 
 #define X_ALIGN 2
+#define Y_ALIGN 2
 
 static lv_display_t *s_display = NULL;
 static uint8_t *s_draw_buf = NULL;
-
 
 static uint32_t lvgl_tick_get_ms(void)
 {
     return to_ms_since_boot(get_absolute_time());
 }
 
-
-/*
- * Expand LVGL invalidated X range BEFORE rendering.
- * This is critical: both the rendered px_map and the AMOLED window must use
- * the same enlarged area.
- */
 static void lvgl_align_invalidate_cb(lv_event_t *e)
 {
     lv_area_t *area = lv_event_get_param(e);
@@ -59,27 +49,33 @@ static void lvgl_align_invalidate_cb(lv_event_t *e)
 
     int32_t x1 = area->x1;
     int32_t x2 = area->x2;
+    int32_t y1 = area->y1;
+    int32_t y2 = area->y2;
 
-    /* Round x1 down to 2-pixel boundary. */
+    /* Round starts down to 2-pixel boundaries. */
     x1 = (x1 / X_ALIGN) * X_ALIGN;
+    y1 = (y1 / Y_ALIGN) * Y_ALIGN;
 
     /*
-     * Round inclusive x2 up so (x2 + 1) lands on a 2-pixel boundary.
+     * Round inclusive ends up so (end + 1) lands on a 2-pixel boundary.
      */
     x2 = (((x2 + 1 + X_ALIGN - 1) / X_ALIGN) * X_ALIGN) - 1;
+    y2 = (((y2 + 1 + Y_ALIGN - 1) / Y_ALIGN) * Y_ALIGN) - 1;
 
-    if (x1 < 0) {
-        x1 = 0;
-    }
+    if (x1 < 0) x1 = 0;
+    if (y1 < 0) y1 = 0;
 
-    if (x2 >= AMOLED_2IN41_WIDTH) {
+    if (x2 >= AMOLED_2IN41_WIDTH)
         x2 = AMOLED_2IN41_WIDTH - 1;
-    }
+
+    if (y2 >= AMOLED_2IN41_HEIGHT)
+        y2 = AMOLED_2IN41_HEIGHT - 1;
 
     area->x1 = x1;
     area->x2 = x2;
+    area->y1 = y1;
+    area->y2 = y2;
 }
-
 
 static void lvgl_dma_handler(void)
 {
@@ -95,7 +91,6 @@ static void lvgl_dma_handler(void)
         lv_display_flush_ready(s_display);
     }
 }
-
 
 static void lvgl_display_flush(
     lv_display_t *display,
@@ -135,7 +130,6 @@ static void lvgl_display_flush(
     (void)display;
 }
 
-
 static void lvgl_touch_read(
     lv_indev_t *indev,
     lv_indev_data_t *data)
@@ -166,7 +160,6 @@ static void lvgl_touch_read(
     }
 }
 
-
 lv_display_t *lvgl_port_init(void)
 {
     lv_tick_set_cb(lvgl_tick_get_ms);
@@ -182,7 +175,7 @@ lv_display_t *lvgl_port_init(void)
     }
 
     printf(
-        "LVGL PARTIAL draw buffer: %u bytes PSRAM @ %p\r\n",
+        "LVGL PARTIAL X2/Y2 buffer: %u bytes PSRAM @ %p\r\n",
         (unsigned)DRAW_BUF_BYTES,
         (void *)s_draw_buf);
 
@@ -210,9 +203,6 @@ lv_display_t *lvgl_port_init(void)
         s_display,
         lvgl_display_flush);
 
-    /*
-     * Test hypothesis: horizontal partial updates require 16-pixel alignment.
-     */
     lv_display_add_event_cb(
         s_display,
         lvgl_align_invalidate_cb,
