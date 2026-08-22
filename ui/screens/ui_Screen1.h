@@ -14,16 +14,22 @@ extern "C" {
 extern void ui_Screen1_screen_init(void);
 extern void ui_Screen1_screen_destroy(void);
 extern lv_obj_t *ui_Screen1;
-extern lv_obj_t *ui_Button1;
-extern lv_obj_t *ui_Label1;
-extern lv_obj_t *ui_Slider1;
-extern lv_obj_t *ui_Roller1;
-extern lv_obj_t *ui_Arc1;
-extern lv_obj_t *ui_Panel1;
-extern lv_obj_t *ui_Label3;
-extern lv_obj_t *ui_Dropdown2;
-extern lv_obj_t *ui_Dropdown3;
-extern lv_obj_t *ui_Spinbox1;
+extern lv_obj_t *ui_containerBorder;
+extern lv_obj_t *ui_Label9;
+extern lv_obj_t *ui_Container_top_segment;
+extern lv_obj_t *ui_Battery_Tip;
+extern lv_obj_t *ui_Battery_Container;
+extern lv_obj_t *ui_BAT_25;
+extern lv_obj_t *ui_BAT_50;
+extern lv_obj_t *ui_BAT_75;
+extern lv_obj_t *ui_BAT_100;
+extern lv_obj_t *ui_MAIN_screen_menu;
+extern lv_obj_t *ui_XLR_Test_button;
+extern lv_obj_t *ui_XLR_Test_lable;
+extern lv_obj_t *ui_RJ45_Test_button;
+extern lv_obj_t *ui_RJ45_Test_lable;
+extern lv_obj_t *ui_Setting_button;
+extern lv_obj_t *ui_Settings_Test_lable;
 // CUSTOM VARIABLES
 
 #ifdef __cplusplus

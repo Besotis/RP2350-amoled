@@ -24,18 +24,33 @@ include(pico_sdk_import.cmake)
 project(main C CXX ASM)
 pico_sdk_init()
 
-# LVGL 9.5.0 Git submodule
+# -----------------------------------------------------------------------------
+# LVGL 9.5
+# -----------------------------------------------------------------------------
+# Use the project's top-level lv_conf.h explicitly.
+set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_LIST_DIR}/lv_conf.h")
+
+# Do not build LVGL examples/demos/ThorVG: they are not used by the firmware
+# and otherwise add build time and Flash usage.
+set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
+
 add_subdirectory(lib/lvgl)
+
+# -----------------------------------------------------------------------------
+# SquareLine Studio UI
+# -----------------------------------------------------------------------------
+# Pick up every generated .c automatically, including future screens,
+# components and image assets. This avoids editing CMake after each export.
+file(GLOB_RECURSE SQUARELINE_UI_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_LIST_DIR}/ui/*.c"
+)
 
 add_executable(main
     main.c
     lvgl_port.c
-
-    # SquareLine Studio UI - generated files remain untouched
-    ui/ui.c
-    ui/ui_helpers.c
-    ui/components/ui_comp_hook.c
-    ui/screens/ui_Screen1.c
+    ${SQUARELINE_UI_SOURCES}
 )
 
 pico_generate_pio_header(
@@ -44,7 +59,9 @@ pico_generate_pio_header(
     OUTPUT_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/QSPI_PIO
 )
 
+# -----------------------------------------------------------------------------
 # Waveshare hardware / peripheral libraries
+# -----------------------------------------------------------------------------
 add_subdirectory(lib/Config)
 add_subdirectory(lib/QSPI_PIO)
 add_subdirectory(lib/AMOLED)
@@ -73,6 +90,7 @@ target_include_directories(main PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/ui
     ${CMAKE_CURRENT_LIST_DIR}/ui/screens
     ${CMAKE_CURRENT_LIST_DIR}/ui/components
+    ${CMAKE_CURRENT_LIST_DIR}/ui/images
 )
 
 target_link_libraries(main PRIVATE
