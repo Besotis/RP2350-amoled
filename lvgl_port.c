@@ -41,10 +41,19 @@
  * 64 KiB is enough for typical partial redraws in one pass; larger dirty
  * regions are split into horizontal chunks and rotated/sent sequentially.
  */
-#define ROTATE_BUF_BYTES DRAW_BUF_BYTES
+#define ROTATE_BUF_BYTES (256u * 1024u)
 
 #define X_ALIGN 2
 #define Y_ALIGN 2
+
+/*
+ * RM690B0 Tearing Effect synchronization.
+ * Waveshare RP2350-Touch-AMOLED-2.41 schematic connects OLED_TE to GPIO16.
+ */
+#define OLED_TE_GPIO 16u
+#define TE_WAIT_TIMEOUT_US 25000u
+
+static bool s_te_enabled = false;
 
 static lv_display_t *s_display = NULL;
 static uint8_t *s_draw_buf = NULL;
@@ -56,6 +65,7 @@ static uint8_t *s_rotate_buf = NULL;
  * lv_display_flush_ready().
  */
 static volatile bool s_dma_flush_ready_on_complete = false;
+
 
 static uint32_t lvgl_tick_get_ms(void)
 {
@@ -315,6 +325,57 @@ static void rotate_rgb565_fast(
     }
 }
 
+
+static void lvgl_te_init(void)
+{
+    gpio_init(OLED_TE_GPIO);
+    gpio_set_dir(OLED_TE_GPIO, GPIO_IN);
+    gpio_disable_pulls(OLED_TE_GPIO);
+
+    /*
+     * RM690B0 DCS 0x35 = Tearing Effect Line ON.
+     *
+     * Keep this first experiment minimal: use the controller's default TE
+     * mode and only synchronize the beginning of each LVGL flush.
+     */
+    QSPI_Select(qspi);
+    QSPI_Pixel_Write(qspi, 0x35);
+    QSPI_Deselect(qspi);
+
+    s_te_enabled = true;
+}
+
+/*
+ * Wait for a fresh TE rising edge, but never allow a missing/misconfigured TE
+ * signal to freeze the GUI. At 60 Hz a frame is ~16.7 ms, so 25 ms is enough
+ * to catch a normal edge while still providing a safe fallback.
+ */
+static void lvgl_wait_for_te(void)
+{
+    if (!s_te_enabled) {
+        return;
+    }
+
+    const uint64_t start_us = time_us_64();
+
+    /* First get out of an already-active TE pulse. */
+    while (gpio_get(OLED_TE_GPIO)) {
+        if ((time_us_64() - start_us) >= TE_WAIT_TIMEOUT_US) {
+            return;
+        }
+        tight_loop_contents();
+    }
+
+    /* Then wait for the next rising edge. */
+    while (!gpio_get(OLED_TE_GPIO)) {
+        if ((time_us_64() - start_us) >= TE_WAIT_TIMEOUT_US) {
+            return;
+        }
+        tight_loop_contents();
+    }
+}
+
+
 static void lvgl_dma_handler(void)
 {
     if (!dma_channel_get_irq0_status(dma_tx)) {
@@ -382,6 +443,8 @@ static void lvgl_display_flush(
             (uint32_t)area->x2 + 1u,
             (uint32_t)area->y2 + 1u);
 
+        lvgl_wait_for_te();
+
         QSPI_Select(qspi);
         QSPI_Pixel_Write(qspi, 0x2c);
 
@@ -426,6 +489,7 @@ static void lvgl_display_flush(
     }
 
     uint32_t row_offset = 0u;
+    bool te_synced_for_flush = false;
 
     while (row_offset < (uint32_t)src_h) {
         uint32_t rows_left =
@@ -486,6 +550,11 @@ static void lvgl_display_flush(
             (uint32_t)physical_area.y1,
             (uint32_t)physical_area.x2 + 1u,
             (uint32_t)physical_area.y2 + 1u);
+
+        if (!te_synced_for_flush) {
+            lvgl_wait_for_te();
+            te_synced_for_flush = true;
+        }
 
         QSPI_Select(qspi);
         QSPI_Pixel_Write(qspi, 0x2c);
@@ -563,15 +632,19 @@ lv_display_t *lvgl_port_init(void)
     s_draw_buf =
         (uint8_t *)rp_mem_malloc(DRAW_BUF_BYTES);
 
-    s_rotate_buf =
-        (uint8_t *)rp_mem_malloc(ROTATE_BUF_BYTES);
+    /*
+     * Keep the large LVGL draw buffer in PSRAM, but place the rotation scratch
+     * in RP2350 internal SRAM for much faster CPU writes during 90/180/270 deg
+     * software rotation.
+     */
+    static uint8_t s_rotate_sram[ROTATE_BUF_BYTES] __attribute__((aligned(4)));
+    s_rotate_buf = s_rotate_sram;
 
-    if (s_draw_buf == NULL || s_rotate_buf == NULL) {
+    if (s_draw_buf == NULL) {
         printf(
-            "ERROR: unable to allocate LVGL PSRAM buffers "
-            "(draw=%u rotate=%u bytes)\r\n",
-            (unsigned)DRAW_BUF_BYTES,
-            (unsigned)ROTATE_BUF_BYTES);
+            "ERROR: unable to allocate LVGL PSRAM draw buffer "
+            "(draw=%u bytes)\r\n",
+            (unsigned)DRAW_BUF_BYTES);
         return NULL;
     }
 
@@ -581,7 +654,7 @@ lv_display_t *lvgl_port_init(void)
         (void *)s_draw_buf);
 
     printf(
-        "LVGL rotate buffer: %u bytes PSRAM @ %p\r\n",
+        "LVGL rotate buffer: %u bytes SRAM  @ %p\r\n",
         (unsigned)ROTATE_BUF_BYTES,
         (void *)s_rotate_buf);
 
@@ -626,6 +699,12 @@ lv_display_t *lvgl_port_init(void)
     irq_set_enabled(
         DMA_IRQ_0,
         true);
+
+    /*
+     * Enable RM690B0 TE output and configure the RP2350 input.
+     * This is shared by 0/90/180/270 degree flush paths.
+     */
+    lvgl_te_init();
 
     lv_indev_t *touch = lv_indev_create();
 
