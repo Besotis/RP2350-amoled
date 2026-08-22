@@ -13,6 +13,9 @@
 #include "lvgl_port.h"
 #include "ui/ui.h"
 
+#include "app/imu.h"
+#include "app/orientation.h"
+
 static void core1_entry(void);
 
 int main(void)
@@ -38,10 +41,14 @@ int main(void)
     /* Capacitive touch */
     FT6336U_Init(FT6336U_Point_Mode);
 
+    /* IMU */
+    app_imu_init();
+
     /* LVGL 9.5 */
     lv_init();
 
-    if (lvgl_port_init() == NULL) {
+    lv_display_t *display = lvgl_port_init();
+    if (display == NULL) {
         printf("LVGL port initialization failed\r\n");
         while (true) {
             sleep_ms(1000);
@@ -51,10 +58,14 @@ int main(void)
     /* SquareLine Studio generated UI - left untouched */
     ui_init();
 
+    /* Application-level automatic portrait/landscape rotation */
+    app_orientation_init(display);
+
     printf("SquareLine UI initialized\r\n");
 
     while (true) {
         lv_timer_handler();
+        app_orientation_update();
         sleep_ms(5);
     }
 }

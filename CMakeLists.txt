@@ -47,9 +47,14 @@ file(GLOB_RECURSE SQUARELINE_UI_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/ui/*.c"
 )
 
+file(GLOB APP_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_LIST_DIR}/app/*.c"
+)
+
 add_executable(main
     main.c
     lvgl_port.c
+    ${APP_SOURCES}
     ${SQUARELINE_UI_SOURCES}
 )
 
@@ -87,6 +92,7 @@ target_include_directories(main PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/lib/Fonts
 
     ${CMAKE_CURRENT_LIST_DIR}
+    ${CMAKE_CURRENT_LIST_DIR}/app
     ${CMAKE_CURRENT_LIST_DIR}/ui
     ${CMAKE_CURRENT_LIST_DIR}/ui/screens
     ${CMAKE_CURRENT_LIST_DIR}/ui/components
