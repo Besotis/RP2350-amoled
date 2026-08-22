@@ -57,6 +57,12 @@ add_executable(main
     ${APP_SOURCES}
     ${SQUARELINE_UI_SOURCES}
 )
+# Optimize the performance-critical LVGL display/rotation code
+set_source_files_properties(
+    lvgl_port.c
+    PROPERTIES
+    COMPILE_OPTIONS "-O3"
+)
 
 pico_generate_pio_header(
     main

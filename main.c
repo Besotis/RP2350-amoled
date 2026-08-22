@@ -15,6 +15,7 @@
 
 #include "app/imu.h"
 #include "app/orientation.h"
+#include "app/navigation.h"
 
 static void core1_entry(void);
 
@@ -50,15 +51,19 @@ int main(void)
     lv_display_t *display = lvgl_port_init();
     if (display == NULL) {
         printf("LVGL port initialization failed\r\n");
+
         while (true) {
             sleep_ms(1000);
         }
     }
 
-    /* SquareLine Studio generated UI - left untouched */
+    /* SquareLine Studio generated UI */
     ui_init();
 
-    /* Application-level automatic portrait/landscape rotation */
+    /* App-side navigation, kept outside generated SquareLine files */
+    app_navigation_init();
+
+    /* Automatic portrait/landscape rotation */
     app_orientation_init(display);
 
     printf("SquareLine UI initialized\r\n");

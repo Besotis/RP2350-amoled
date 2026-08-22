@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "pico/stdlib.h"
 #include "hardware/dma.h"
@@ -14,8 +15,6 @@
 #include "FT6336U.h"
 #include "rp_pico_alloc.h"
 
-/* LVGL SW rotation helper */
-#include "lvgl/src/draw/sw/lv_draw_sw_utils.h"
 
 /*
  * LVGL 9.5 display port
@@ -24,7 +23,7 @@
  * - one full-screen-sized rotation scratch buffer in PSRAM
  * - LV_DISPLAY_RENDER_MODE_PARTIAL
  * - dirty area aligned to 2 pixels on both logical X and Y
- * - software rotation of ONLY the dirty area for 90/180/270 degrees
+ * - 16x16 tiled RGB565 software rotation for 90/180/270 degrees
  * - one DMA transfer per physical dirty region
  * - original Waveshare qspi_pio.c
  *
@@ -42,7 +41,7 @@
  * 64 KiB is enough for typical partial redraws in one pass; larger dirty
  * regions are split into horizontal chunks and rotated/sent sequentially.
  */
-#define ROTATE_BUF_BYTES (64u * 1024u)
+#define ROTATE_BUF_BYTES DRAW_BUF_BYTES
 
 #define X_ALIGN 2
 #define Y_ALIGN 2
@@ -108,6 +107,212 @@ static void lvgl_align_invalidate_cb(lv_event_t *e)
     area->x2 = x2;
     area->y1 = y1;
     area->y2 = y2;
+}
+
+
+/*
+ * Fast RGB565-only rotation helpers.
+ * Specialized for this tightly-packed 16-bit display path.
+ */
+#define ROTATE_TILE_SIZE 16
+
+/*
+ * 16x16 tiled RGB565 rotation.
+ *
+ * A small tile is first copied from PSRAM into SRAM on the stack.  The
+ * transposed result is then written back to PSRAM in contiguous destination
+ * runs.  This avoids the large-stride PSRAM writes of the simple rotator.
+ *
+ * Local tile storage: 16 * 16 * 2 = 512 bytes SRAM.
+ */
+static void rotate_rgb565_90(
+    const uint16_t *src,
+    uint16_t *dst,
+    int32_t src_w,
+    int32_t src_h)
+{
+    uint16_t tile[ROTATE_TILE_SIZE * ROTATE_TILE_SIZE];
+
+    for (int32_t y0 = 0; y0 < src_h; y0 += ROTATE_TILE_SIZE) {
+        const int32_t tile_h =
+            ((y0 + ROTATE_TILE_SIZE) <= src_h)
+                ? ROTATE_TILE_SIZE
+                : (src_h - y0);
+
+        for (int32_t x0 = 0; x0 < src_w; x0 += ROTATE_TILE_SIZE) {
+            const int32_t tile_w =
+                ((x0 + ROTATE_TILE_SIZE) <= src_w)
+                    ? ROTATE_TILE_SIZE
+                    : (src_w - x0);
+
+            /* PSRAM -> SRAM, contiguous source rows. */
+            for (int32_t ty = 0; ty < tile_h; ty++) {
+                const uint16_t *s =
+                    src +
+                    (size_t)(y0 + ty) * (size_t)src_w +
+                    (size_t)x0;
+
+                uint16_t *t =
+                    tile +
+                    (size_t)ty * ROTATE_TILE_SIZE;
+
+                for (int32_t tx = 0; tx < tile_w; tx++) {
+                    t[tx] = s[tx];
+                }
+            }
+
+            /*
+             * Preserve the exact mapping of the previously working 90-degree
+             * helper:
+             *
+             * dst row = x
+             * dst col = src_h - 1 - y
+             *
+             * Iterate source Y backwards so each destination write is a
+             * contiguous forward run in PSRAM.
+             */
+            const int32_t dst_col0 =
+                src_h - y0 - tile_h;
+
+            for (int32_t tx = 0; tx < tile_w; tx++) {
+                uint16_t *d =
+                    dst +
+                    (size_t)(x0 + tx) * (size_t)src_h +
+                    (size_t)dst_col0;
+
+                for (int32_t j = 0; j < tile_h; j++) {
+                    const int32_t ty =
+                        tile_h - 1 - j;
+
+                    d[j] =
+                        tile[
+                            (size_t)ty * ROTATE_TILE_SIZE +
+                            (size_t)tx];
+                }
+            }
+        }
+    }
+}
+
+static void rotate_rgb565_180(
+    const uint16_t *src,
+    uint16_t *dst,
+    int32_t src_w,
+    int32_t src_h)
+{
+    const size_t count =
+        (size_t)src_w * (size_t)src_h;
+
+    /*
+     * 180 degrees is already naturally linear. Keep the simple loop because
+     * tiling provides no useful memory-locality advantage here.
+     */
+    for (size_t i = 0; i < count; i++) {
+        dst[count - 1u - i] = src[i];
+    }
+}
+
+static void rotate_rgb565_270(
+    const uint16_t *src,
+    uint16_t *dst,
+    int32_t src_w,
+    int32_t src_h)
+{
+    uint16_t tile[ROTATE_TILE_SIZE * ROTATE_TILE_SIZE];
+
+    for (int32_t y0 = 0; y0 < src_h; y0 += ROTATE_TILE_SIZE) {
+        const int32_t tile_h =
+            ((y0 + ROTATE_TILE_SIZE) <= src_h)
+                ? ROTATE_TILE_SIZE
+                : (src_h - y0);
+
+        for (int32_t x0 = 0; x0 < src_w; x0 += ROTATE_TILE_SIZE) {
+            const int32_t tile_w =
+                ((x0 + ROTATE_TILE_SIZE) <= src_w)
+                    ? ROTATE_TILE_SIZE
+                    : (src_w - x0);
+
+            /* PSRAM -> SRAM, contiguous source rows. */
+            for (int32_t ty = 0; ty < tile_h; ty++) {
+                const uint16_t *s =
+                    src +
+                    (size_t)(y0 + ty) * (size_t)src_w +
+                    (size_t)x0;
+
+                uint16_t *t =
+                    tile +
+                    (size_t)ty * ROTATE_TILE_SIZE;
+
+                for (int32_t tx = 0; tx < tile_w; tx++) {
+                    t[tx] = s[tx];
+                }
+            }
+
+            /*
+             * Preserve the exact mapping of the previously working
+             * 270-degree helper:
+             *
+             * dst row = src_w - 1 - x
+             * dst col = y
+             *
+             * Each destination write is one contiguous PSRAM run.
+             */
+            for (int32_t tx = 0; tx < tile_w; tx++) {
+                const int32_t dst_row =
+                    src_w - 1 - (x0 + tx);
+
+                uint16_t *d =
+                    dst +
+                    (size_t)dst_row * (size_t)src_h +
+                    (size_t)y0;
+
+                for (int32_t ty = 0; ty < tile_h; ty++) {
+                    d[ty] =
+                        tile[
+                            (size_t)ty * ROTATE_TILE_SIZE +
+                            (size_t)tx];
+                }
+            }
+        }
+    }
+}
+
+static void rotate_rgb565_fast(
+    const uint8_t *src,
+    uint8_t *dst,
+    int32_t src_w,
+    int32_t src_h,
+    lv_display_rotation_t rotation)
+{
+    const uint16_t *src16 = (const uint16_t *)src;
+    uint16_t *dst16 = (uint16_t *)dst;
+
+    switch (rotation) {
+        case LV_DISPLAY_ROTATION_90:
+            /*
+             * lv_display_rotate_area() maps the dirty rectangle into physical
+             * panel coordinates, so the pixel buffer must be rotated in the
+             * opposite direction to match the physical window.
+             */
+            rotate_rgb565_270(src16, dst16, src_w, src_h);
+            break;
+
+        case LV_DISPLAY_ROTATION_180:
+            rotate_rgb565_180(src16, dst16, src_w, src_h);
+            break;
+
+        case LV_DISPLAY_ROTATION_270:
+            rotate_rgb565_90(src16, dst16, src_w, src_h);
+            break;
+
+        case LV_DISPLAY_ROTATION_0:
+        default:
+            memcpy(
+                dst16,
+                src16,
+                (size_t)src_w * (size_t)src_h * sizeof(uint16_t));
+            break;
+    }
 }
 
 static void lvgl_dma_handler(void)
@@ -257,18 +462,12 @@ static void lvgl_display_flush(
         const uint8_t *chunk_src =
             px_map + ((size_t)row_offset * (size_t)src_w * 2u);
 
-        const int32_t src_stride = src_w * 2;
-        const int32_t dst_stride = dst_w * 2;
-
-        lv_draw_sw_rotate(
+        rotate_rgb565_fast(
             chunk_src,
             s_rotate_buf,
             src_w,
             (int32_t)chunk_rows,
-            src_stride,
-            dst_stride,
-            rotation,
-            LV_COLOR_FORMAT_RGB565);
+            rotation);
 
         const uint32_t physical_w =
             (uint32_t)(physical_area.x2 - physical_area.x1 + 1);
